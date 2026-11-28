@@ -41,6 +41,12 @@ python3 deploy_claude_openai.py --no-key --default-claude --bypass-permissions \
 
 退出旧会话后重新运行 `claude`。如果调用脚本显式传了 `--permission-mode auto`，删除该参数。
 
+### 用 `/resume` 恢复后台会话
+
+更新后，在旧对话所在目录通过本项目的启动器打开 Claude Code，输入 `/resume` 并选择标有 `bg` 的会话。若旧的本机 LiteLLM 端口已经关闭，启动器会尝试在原端口恢复代理。对于只在运行时加载了代理地址的后台会话，安装器加入的 `UserPromptSubmit` 钩子会在下一条消息发出前，使用本机保存的 OpenAI 密钥恢复连接。两种方式都保留原后台进程和对话历史，端口检查不消耗模型额度。 [Claude Code 后台会话恢复](https://code.claude.com/docs/en/sessions#resume-a-running-background-session)
+
+新版启动的代理会随后台会话继续运行，关联的会话全部退出后自动关闭。
+
 ## 自动握手与同步
 
 在同一台服务器的同一用户下安装一次。

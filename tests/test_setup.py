@@ -58,6 +58,76 @@ class HandoffTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_identifies_legacy_and_current_openai_workers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            process = Path(folder)
+            token = "sk-" + "a" * 64
+            env = f"ANTHROPIC_BASE_URL=http://127.0.0.1:12345\0ANTHROPIC_AUTH_TOKEN={token}\0ANTHROPIC_MODEL=custom-model\0"
+            (process / "environ").write_bytes(env.encode())
+            expected = launcher.Gateway(12345, token, "custom-model")
+            picker = {"modelPicker": {"replaceBuiltInOptions": True, "options": [
+                {"model": "custom-model", "description": "OpenAI API"},
+            ]}}
+            (process / "cmdline").write_bytes(b"claude\0--settings\0" + json.dumps(picker).encode() + b"\0")
+            self.assertEqual(launcher.claude_process_gateway(process), expected)
+
+            # The same localhost settings may belong to another provider.
+            (process / "cmdline").write_bytes(b"claude\0--settings\0{}\0")
+            self.assertIsNone(launcher.claude_process_gateway(process))
+            (process / "environ").write_bytes((env + "CLAUDE_OPENAI_GATEWAY=1\0").encode())
+            self.assertEqual(launcher.claude_process_gateway(process), expected)
+
+    def test_recovery_restores_only_closed_ports_in_current_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dead = launcher.Gateway(12345, "sk-" + "a" * 64, launcher.DEFAULT_MODEL)
+            healthy = launcher.Gateway(12346, "sk-" + "b" * 64, launcher.DEFAULT_MODEL)
+            with (
+                patch.object(launcher, "DATA_DIR", Path(folder)),
+                patch.object(launcher, "background_gateways", return_value={dead, healthy}) as sessions,
+                patch.object(launcher, "port_is_closed", side_effect=lambda port: port == dead.port),
+                patch.object(launcher, "start_gateway") as start,
+                patch.object(launcher, "wait_for_proxy") as ready,
+            ):
+                launcher.recover_background_gateways("/fixture/claude", "sk-test")
+                sessions.assert_called_once_with("/fixture/claude", Path.cwd())
+                start.assert_called_once_with(dead, "sk-test", "/fixture/claude", "")
+                ready.assert_called_once_with(start.return_value, dead.url, dead.token, dead.model)
+                start.return_value.stdin.close.assert_called_once_with()
+
+    def test_prompt_hook_recovers_old_background_worker_from_live_environment(self):
+        sid = "ab123456-7890-1234-5678-9abcdefabcde"
+        gateway = launcher.Gateway(12345, "sk-" + "a" * 64, launcher.DEFAULT_MODEL)
+        env = {"ANTHROPIC_BASE_URL": gateway.url, "ANTHROPIC_AUTH_TOKEN": gateway.token, "ANTHROPIC_MODEL": gateway.model}
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder) / "jobs" / sid[:8] / "state.json"
+            state.parent.mkdir(parents=True)
+            settings = {"modelPicker": {"replaceBuiltInOptions": True, "options": [
+                {"model": gateway.model, "description": "OpenAI API"},
+            ]}}
+            state.write_text(json.dumps({"sessionId": sid, "respawnFlags": ["--settings", json.dumps(settings)]}))
+            with (
+                patch.dict(launcher.os.environ, dict(env, CLAUDE_CONFIG_DIR=folder), clear=True),
+                patch.object(launcher.sys, "stdin", io.StringIO(json.dumps({"session_id": sid}))),
+                patch.object(launcher, "port_is_closed", return_value=True),
+                patch.object(launcher, "read_key", return_value="sk-test"),
+                patch.object(launcher, "find_claude", return_value="/fixture/claude"),
+                patch.object(launcher, "recover_gateway") as recover,
+            ):
+                launcher.recover_current_gateway()
+                recover.assert_called_once_with(gateway, "sk-test", "/fixture/claude", sid)
+
+    def test_gateway_stays_up_for_a_prestarted_background_worker(self):
+        sid = "ab123456-7890-1234-5678-9abcdefabcde"
+        gateway = launcher.Gateway(12345, "sk-" + "a" * 64, launcher.DEFAULT_MODEL)
+        with (
+            patch.object(launcher, "background_sessions", return_value=[{"sessionId": sid, "pid": 123}]),
+            patch.object(launcher, "claude_process_gateway", return_value=None),
+            patch.object(launcher, "background_settings", return_value={"env": {
+                "CLAUDE_OPENAI_GATEWAY_ID": gateway.fingerprint,
+            }}),
+        ):
+            self.assertTrue(launcher.gateway_has_background_session(gateway, "/fixture/claude", ""))
+
     def test_openai_sessions_disable_auto_in_both_permission_modes(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime = Path(folder) / "litellm"
@@ -67,6 +137,7 @@ class LauncherTests(unittest.TestCase):
                 patch.multiple(launcher, RUNTIME_LINK=runtime, BYPASS_SETTING=bypass),
                 patch.object(launcher, "find_claude", return_value="/fixture/claude"),
                 patch.object(launcher, "read_key", return_value="sk-fixture-only"),
+                patch.object(launcher, "recover_background_gateways"),
                 patch.object(launcher, "wait_for_proxy"),
                 patch.object(launcher.socket, "socket") as socket,
                 patch.object(launcher.subprocess, "Popen") as popen,
@@ -100,6 +171,7 @@ class LauncherTests(unittest.TestCase):
                                LAUNCHER=bin_dir / "claude-openai", RUNTIME_LINK=data_dir / "litellm",
                                BYPASS_SETTING=settings),
                 patch.object(launcher, "install_claude"),
+                patch.dict(launcher.os.environ, {"CLAUDE_CONFIG_DIR": str(home / ".claude")}),
                 patch.object(launcher, "read_key", return_value=""),
                 redirect_stdout(io.StringIO()),
             ):
@@ -112,6 +184,8 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(settings.is_file())
                 launcher.deploy(options + ["--no-bypass-permissions"])
                 self.assertFalse(settings.exists())
+                config = json.loads((home / ".claude/settings.json").read_text())
+                self.assertEqual(len(config["hooks"]["UserPromptSubmit"]), 1)
 
 
 class AutomaticHandoffTests(unittest.TestCase):
