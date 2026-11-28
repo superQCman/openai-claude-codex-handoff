@@ -1,0 +1,52 @@
+name: Linux release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: python3 -m unittest discover -s tests
+
+      - name: Package Linux installer
+        shell: bash
+        run: |
+          package="openai-claude-codex-handoff-${GITHUB_REF_NAME}-linux"
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="$package/" --output="dist/$package.tar.gz" "$GITHUB_SHA"
+          cd dist
+          sha256sum "$package.tar.gz" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          package="openai-claude-codex-handoff-${GITHUB_REF_NAME}-linux"
+          cat > "$RUNNER_TEMP/linux-release-notes.md" <<'EOF'
+          安装包包含 OpenAI 转接、后台会话代理自动恢复、Codex 与 Claude Code 自动交接，以及协同验证案例。
+
+          下载 Linux 安装包和 `SHA256SUMS`，在同一目录运行 `sha256sum -c SHA256SUMS`，解压后运行安装器。
+
+          ```bash
+          python3 deploy_claude_openai.py --default-claude
+          ~/.local/bin/claude-openai --check
+          python3 setup_handoff.py enable-auto
+          ```
+
+          安装需要 Linux、Bash 和带 `venv` 的 Python 3.10–3.15。安装器负责安装或复用 Claude Code 和 LiteLLM。
+          EOF
+          gh release create "$GITHUB_REF_NAME" "dist/$package.tar.gz" dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Linux $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/linux-release-notes.md"
