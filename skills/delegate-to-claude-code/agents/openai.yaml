@@ -1,0 +1,3 @@
+interface:
+  display_name: "Delegate to Claude Code"
+  short_description: "Delegate coding work and review the result"
