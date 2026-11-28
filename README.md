@@ -10,14 +10,13 @@
 
 ### 1. 下载并解压
 
-在 Release 页面下载对应的安装包和 `SHA256SUMS`，放在同一个目录。打开终端进入该目录，例如 `cd ~/Downloads`，再按系统运行校验命令。 [GitHub Releases](https://github.com/superQCman/openai-claude-codex-handoff/releases/latest)
+macOS 的 ZIP 安装见下方的 [macOS 便携应用](#macos-便携应用)。在 Linux 上，将 `-linux.tar.gz` 和 `SHA256SUMS` 下载到同一目录，打开终端进入该目录，再运行校验。 [GitHub Releases](https://github.com/superQCman/openai-claude-codex-handoff/releases/latest)
 
-| 系统 | 安装包后缀 | 校验命令 |
-| --- | --- | --- |
-| Linux | `-linux.tar.gz` | `sha256sum --ignore-missing -c SHA256SUMS` |
-| macOS（Apple Silicon 和 Intel） | `-macos.tar.gz` | `shasum -a 256 --ignore-missing -c SHA256SUMS` |
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
 
-看到安装包显示 `OK` 后，解压并进入解压目录。也可以使用 Git，在克隆后的目录运行下一步。
+看到安装包显示 `OK` 后，解压并进入解压目录。Linux 和 macOS 都可以用 Git 克隆源码，在克隆后的目录运行下一步。
 
 ```bash
 git clone https://github.com/superQCman/openai-claude-codex-handoff.git
@@ -39,9 +38,11 @@ python3 deploy_claude_openai.py
 
 ## macOS 便携应用
 
-本机样包 `Claude OpenAI.app` 内含 Python 和 LiteLLM。解压后打开应用，在终端里输入项目目录和 OpenAI API 密钥。已有密钥时会复用。应用也会复用兼容的 Claude Code，缺少时会按当前架构从 Anthropic 官方包获取。首次下载和发送模型请求需要联网。
+从 [v0.2.0 Release](https://github.com/superQCman/openai-claude-codex-handoff/releases/tag/v0.2.0) 下载与处理器匹配的 ZIP 和 `SHA256SUMS`。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。在下载目录运行 `shasum -a 256 --ignore-missing -c SHA256SUMS`，看到 ZIP 显示 `OK` 后解压。
 
-要从源码构建便携应用，需要 macOS 命令行工具、可移植的 Python 3.12 和同架构的 LiteLLM 环境。当前样包以 macOS 15 为最低目标。 [Python Build Standalone](https://gregoryszorc.com/docs/python-build-standalone/main/distributions.html)
+`Claude OpenAI.app` 内含 Python 和 LiteLLM，最低目标为 macOS 15。打开应用，在终端里输入项目目录和 OpenAI API 密钥。已有密钥时会复用。应用也会复用兼容的 Claude Code，缺少时会按处理器架构从 Anthropic 官方包获取。首次下载和发送模型请求需要联网。
+
+要从源码构建便携应用，需要 macOS 命令行工具、可移植的 Python 3.12 和同架构的 LiteLLM 社区代理环境。 [Python Build Standalone](https://gregoryszorc.com/docs/python-build-standalone/main/distributions.html)
 
 ```zsh
 python3.12 -m venv .venv
@@ -50,10 +51,10 @@ python3.12 packaging/macos/build.py \
   --runtime-python /path/to/portable-python/bin/python3 \
   --python-license /path/to/portable-python/LICENSE.txt \
   --proxy-python .venv/bin/python \
-  --version 0.3.0 --output dist
+  --version 0.2.0 --output dist
 ```
 
-构建产物位于 `dist`，包括 `.app` 和同架构的 ZIP。样包使用本地签名。面向其他用户分发时，应使用 Developer ID 签名并提交 Apple 公证。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+构建产物位于 `dist`，包括 `.app` 和同架构的 ZIP。当前发布包使用本地签名，尚未提交 Apple 公证。打开方式受 macOS 的 Gatekeeper 设置影响。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ## 项目交接
 

@@ -13,6 +13,10 @@ SCRIPTS = Path(__file__).resolve().parent
 SOURCE = SCRIPTS.parents[1]
 PRODUCT = "Claude OpenAI"
 MINIMUM_MACOS = "15.0"
+UNBUNDLED_PACKAGES = (
+    "litellm_enterprise", "litellm_enterprise-*.dist-info",
+    "psycopg", "psycopg-*.dist-info", "psycopg_binary", "psycopg_binary.libs", "psycopg_binary-*.dist-info",
+)
 
 
 def describe(python):
@@ -64,11 +68,22 @@ def build(args):
             ignore=shutil.ignore_patterns("site-packages", "pkgconfig", "__pycache__", "*.py[cod]"),
         )
         py_folder = "python" + ".".join(map(str, runtime["version"]))
-        shutil.copytree(
-            proxy["site"], bundled / "lib" / py_folder / "site-packages", symlinks=True,
-            ignore=shutil.ignore_patterns("__pycache__", "*.py[cod]", "*.pth", "direct_url.json"),
-        )
+        packages = Path(proxy["site"])
+
+        def ignore_proxy_files(directory, names):
+            patterns = ["__pycache__", "*.py[cod]", "*.pth", "direct_url.json"]
+            if Path(directory) == packages:
+                patterns.extend(UNBUNDLED_PACKAGES)
+            if Path(directory).relative_to(packages) in (Path("litellm"), Path("litellm/proxy")):
+                patterns.append("enterprise")
+            return shutil.ignore_patterns(*patterns)(directory, names)
+
+        shutil.copytree(packages, bundled / "lib" / py_folder / "site-packages",
+                        symlinks=True, ignore=ignore_proxy_files)
         shutil.copy2(args.python_license, bundled / "LICENSE.txt")
+        runtime_licenses = Path(runtime["prefix"]) / "licenses"
+        if runtime_licenses.is_dir():
+            shutil.copytree(runtime_licenses, bundled / "licenses")
 
         for name in ("Start.command", "litellm", "start.py"):
             shutil.copy2(SCRIPTS / name, resources / name)
