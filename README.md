@@ -38,12 +38,11 @@ python3 deploy_claude_openai.py
 
 OpenAI 会话默认使用 `acceptEdits`。启动器禁用了需要 Claude 服务端审查的 Auto mode，避免转接后的工具请求因缺少审查结果被拒绝。 [Claude Code 工具审查](https://code.claude.com/docs/en/permission-modes#server-side-classifier-review)
 
-### 更新已安装的机器
+### bypassPermissions设置
 
-在原克隆目录拉取更新，或下载并解压新的安装包，再重新安装启动器。下面的命令复用已有 LiteLLM 和密钥，让 `claude` 以 `bypassPermissions` 开启新会话。
+由于无法调用claude模型进行工具审批，只能人工审批部分工具命令。若想完全跳过工具审批，使用下面的命令，复用已有 LiteLLM 和密钥，让 `claude` 以 `bypassPermissions` 开启新会话。
 
 ```bash
-git pull --ff-only
 python3 deploy_claude_openai.py --no-key --default-claude --bypass-permissions \
   --litellm-bin "$HOME/.local/share/claude-openai/litellm"
 ```
