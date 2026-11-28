@@ -1,7 +1,10 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,7 +18,7 @@ class HandoffTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.project = Path(folder.name)
+        self.project = Path(folder.name).resolve()
         output = redirect_stdout(io.StringIO())
         output.__enter__()
         self.addCleanup(output.__exit__, None, None, None)
@@ -59,8 +62,12 @@ class HandoffTests(unittest.TestCase):
 
 class LauncherTests(unittest.TestCase):
     def test_identifies_legacy_and_current_openai_workers(self):
-        with tempfile.TemporaryDirectory() as folder:
-            process = Path(folder)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(launcher.sys, "platform", "linux"),
+        ):
+            process = Path(folder) / "123"
+            process.mkdir()
             token = "sk-" + "a" * 64
             env = f"ANTHROPIC_BASE_URL=http://127.0.0.1:12345\0ANTHROPIC_AUTH_TOKEN={token}\0ANTHROPIC_MODEL=custom-model\0"
             (process / "environ").write_bytes(env.encode())
@@ -69,13 +76,31 @@ class LauncherTests(unittest.TestCase):
                 {"model": "custom-model", "description": "OpenAI API"},
             ]}}
             (process / "cmdline").write_bytes(b"claude\0--settings\0" + json.dumps(picker).encode() + b"\0")
-            self.assertEqual(launcher.claude_process_gateway(process), expected)
+            with patch.object(launcher, "PROC_ROOT", Path(folder)):
+                self.assertEqual(launcher.claude_process_gateway(123), expected)
 
-            # The same localhost settings may belong to another provider.
-            (process / "cmdline").write_bytes(b"claude\0--settings\0{}\0")
-            self.assertIsNone(launcher.claude_process_gateway(process))
-            (process / "environ").write_bytes((env + "CLAUDE_OPENAI_GATEWAY=1\0").encode())
-            self.assertEqual(launcher.claude_process_gateway(process), expected)
+                # The same localhost settings may belong to another provider.
+                (process / "cmdline").write_bytes(b"claude\0--settings\0{}\0")
+                self.assertIsNone(launcher.claude_process_gateway(123))
+                (process / "environ").write_bytes((env + "CLAUDE_OPENAI_GATEWAY=1\0").encode())
+                self.assertEqual(launcher.claude_process_gateway(123), expected)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Uses the macOS process API")
+    def test_macos_identifies_a_running_openai_worker(self):
+        gateway = launcher.Gateway(12345, "sk-" + "a" * 64, "custom-model")
+        env = dict(os.environ, ANTHROPIC_BASE_URL=gateway.url,
+                   ANTHROPIC_AUTH_TOKEN=gateway.token, ANTHROPIC_MODEL=gateway.model)
+        env.pop("CLAUDE_OPENAI_GATEWAY", None)
+        picker = {"modelPicker": {"replaceBuiltInOptions": True, "options": [
+            {"model": gateway.model, "description": "OpenAI API"},
+        ]}}
+        command = [sys.executable, "-c", "import time; time.sleep(10)", "", "--settings", json.dumps(picker)]
+        with subprocess.Popen(command, env=env) as process:
+            try:
+                self.assertEqual(launcher.claude_process_gateway(process.pid), gateway)
+            finally:
+                process.terminate()
+        self.assertIsNone(launcher.claude_process_gateway(process.pid))
 
     def test_recovery_restores_only_closed_ports_in_current_directory(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -156,6 +181,13 @@ class LauncherTests(unittest.TestCase):
                         })
 
     def test_shell_alias_and_bypass_are_opt_in(self):
+        self.check_installation("linux", ".bashrc", {"SHELL": "/bin/bash"})
+
+    @unittest.skipUnless(sys.platform == "darwin", "Executes the macOS launcher")
+    def test_macos_installs_for_zsh_and_uses_selected_python(self):
+        self.check_installation("darwin", ".zshrc", {"SHELL": "/bin/zsh", "ZDOTDIR": ""})
+
+    def check_installation(self, platform, config_name, shell_env):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)
             bin_dir = home / ".local/bin"
@@ -163,36 +195,42 @@ class LauncherTests(unittest.TestCase):
             settings = data_dir / "bypass-permissions"
             fake_proxy = home / "litellm"
             fake_proxy.touch(mode=0o700)
-            bashrc = home / ".bashrc"
-            bashrc.write_text("# Existing setup\n")
+            shell_config = home / config_name
+            shell_config.write_text("# Existing setup\n")
+            executable = bin_dir / "claude-openai"
 
             with (
                 patch.multiple(launcher, HOME=home, BIN_DIR=bin_dir, DATA_DIR=data_dir,
-                               LAUNCHER=bin_dir / "claude-openai", RUNTIME_LINK=data_dir / "litellm",
+                               LAUNCHER=executable, RUNTIME_LINK=data_dir / "litellm",
                                BYPASS_SETTING=settings),
+                patch.object(launcher.sys, "platform", platform),
                 patch.object(launcher, "install_claude"),
-                patch.dict(launcher.os.environ, {"CLAUDE_CONFIG_DIR": str(home / ".claude")}),
+                patch.dict(launcher.os.environ, dict(shell_env, CLAUDE_CONFIG_DIR=str(home / ".claude"))),
                 patch.object(launcher, "read_key", return_value=""),
                 redirect_stdout(io.StringIO()),
             ):
                 options = ["--no-key", "--litellm-bin", str(fake_proxy)]
                 launcher.deploy(options)
-                self.assertEqual(bashrc.read_text(), "# Existing setup\n")
+                self.assertEqual(shell_config.read_text(), "# Existing setup\n")
                 self.assertFalse(settings.exists())
                 launcher.deploy(options + ["--default-claude", "--bypass-permissions"])
-                self.assertIn(launcher.BASH_LAUNCHER, bashrc.read_bytes())
+                self.assertIn(launcher.SHELL_LAUNCHER, shell_config.read_bytes())
                 self.assertTrue(settings.is_file())
-                launcher.deploy(options + ["--no-bypass-permissions"])
+                launcher.deploy(options + ["--default-claude", "--no-bypass-permissions"])
                 self.assertFalse(settings.exists())
+                self.assertEqual(shell_config.read_bytes().count(launcher.SHELL_LAUNCHER), 1)
                 config = json.loads((home / ".claude/settings.json").read_text())
                 self.assertEqual(len(config["hooks"]["UserPromptSubmit"]), 1)
+                if platform == "darwin":
+                    subprocess.run([str(executable), "--recover-current-gateway"], check=True,
+                                   env={"HOME": str(home), "PATH": str(home)})
 
 
 class AutomaticHandoffTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.base = Path(folder.name)
+        self.base = Path(folder.name).resolve()
         self.project = self.base / "workspace"
         self.project.mkdir()
         self.state = self.base / "state"

@@ -1,12 +1,31 @@
-name: Linux release
+name: Installer release
 
 on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+    branches:
+      - 'codex/release-v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
 
 jobs:
+  test:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Test
+        run: python3 -m unittest discover -s tests -v
+
   release:
+    needs: test
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -15,17 +34,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test
-        run: python3 -m unittest discover -s tests
-
-      - name: Package Linux installer
+      - name: Package Linux and macOS installers
         shell: bash
         run: |
-          package="openai-claude-codex-handoff-${GITHUB_REF_NAME}-linux"
+          version="${GITHUB_REF_NAME#codex/release-}"
           mkdir -p dist
-          git archive --format=tar.gz --prefix="$package/" --output="dist/$package.tar.gz" "$GITHUB_SHA"
+          for platform in linux macos; do
+            package="openai-claude-codex-handoff-${version}-${platform}"
+            git archive --format=tar.gz --prefix="$package/" --output="dist/$package.tar.gz" "$GITHUB_SHA"
+          done
           cd dist
-          sha256sum "$package.tar.gz" > SHA256SUMS
+          sha256sum -- *.tar.gz > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Publish GitHub Release
@@ -33,20 +52,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          package="openai-claude-codex-handoff-${GITHUB_REF_NAME}-linux"
-          cat > "$RUNNER_TEMP/linux-release-notes.md" <<'EOF'
-          安装包包含 OpenAI 转接、后台会话代理自动恢复、Codex 与 Claude Code 自动交接，以及协同验证案例。
+          version="${GITHUB_REF_NAME#codex/release-}"
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$version" -f sha="$GITHUB_SHA" > /dev/null; then
+              tagged_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$version" --jq .object.sha)"
+              if [[ "$tagged_sha" != "$GITHUB_SHA" ]]; then
+                echo "Tag $version points to a different commit." >&2
+                exit 1
+              fi
+            fi
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          安装包包含 OpenAI 转接、后台会话代理自动恢复、Codex 与 Claude Code 自动交接，以及协同验证案例。macOS 安装包适用于 Apple Silicon 和 Intel。
 
-          下载 Linux 安装包和 `SHA256SUMS`，在同一目录运行 `sha256sum -c SHA256SUMS`，解压后运行安装器。
+          下载对应平台的 `.tar.gz` 和 `SHA256SUMS`，在同一目录运行校验命令。macOS 使用 `shasum -a 256 --ignore-missing -c SHA256SUMS`，Linux 使用 `sha256sum --ignore-missing -c SHA256SUMS`。
+
+          解压后，在安装包目录运行以下命令。安装需要 Bash 和带 `venv` 的 Python 3.10–3.15。安装器负责安装或复用 Claude Code 和 LiteLLM。`--check` 会用已配置的 OpenAI API 密钥发送一次模型请求。
 
           ```bash
           python3 deploy_claude_openai.py --default-claude
           ~/.local/bin/claude-openai --check
           python3 setup_handoff.py enable-auto
           ```
-
-          安装需要 Linux、Bash 和带 `venv` 的 Python 3.10–3.15。安装器负责安装或复用 Claude Code 和 LiteLLM。
           EOF
-          gh release create "$GITHUB_REF_NAME" "dist/$package.tar.gz" dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Linux $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/linux-release-notes.md"
+          gh release create "$version" dist/*.tar.gz dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Linux & macOS $version" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

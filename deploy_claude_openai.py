@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ VENV_DIR = DATA_DIR / ("venv-" + LITELLM_VERSION)
 VENV_LITELLM = VENV_DIR / "bin/litellm"
 RUNTIME_LINK = DATA_DIR / "litellm"
 BYPASS_SETTING = DATA_DIR / "bypass-permissions"
+PROC_ROOT = Path("/proc")
 DEFAULT_MODEL = "gpt-6.2-sol"
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 LOCAL_GATEWAY = re.compile(rb"http://127\.0\.0\.1:([0-9]{1,5})")
@@ -53,7 +55,7 @@ OPENAI_MODELS = (
     "gpt-5.4",
     "gpt-5.4-mini",
 )
-BASH_LAUNCHER = b'''# Start Claude Code with the OpenAI model picker.
+SHELL_LAUNCHER = b'''# Start Claude Code with the OpenAI model picker.
 claude() {
     "$HOME/.local/bin/claude-openai" "$@"
 }
@@ -113,6 +115,8 @@ def install_litellm(existing, env):
         try:
             venv.EnvBuilder(with_pip=True).create(VENV_DIR)
         except (OSError, subprocess.CalledProcessError):
+            if sys.platform == "darwin":
+                raise SystemExit("Could not create a Python environment. Install Python with venv support and retry.")
             raise SystemExit("Could not create a Python environment. Install python3-venv and retry.")
     installed = subprocess.run(
         [str(python), "-c",
@@ -130,34 +134,44 @@ def install_litellm(existing, env):
     return VENV_LITELLM
 
 
-def configure_bash_launcher():
-    bashrc = (HOME / ".bashrc").resolve()
+def configure_shell_launcher():
+    shell = "Bash"
+    rc = HOME / ".bashrc"
+    if sys.platform == "darwin":
+        if Path(os.environ.get("SHELL", "")).name == "bash":
+            profiles = [HOME / name for name in (".bash_profile", ".bash_login", ".profile")]
+            rc = next((path for path in profiles if path.is_file()), profiles[0])
+        else:
+            shell = "Zsh"
+            rc = Path(os.environ.get("ZDOTDIR") or HOME) / ".zshrc"
+    rc = rc.resolve()
     try:
-        original = bashrc.read_bytes()
-        mode = stat.S_IMODE(bashrc.stat().st_mode)
+        original = rc.read_bytes()
+        mode = stat.S_IMODE(rc.stat().st_mode)
     except FileNotFoundError:
         original = b""
         mode = 0o600
-    if BASH_LAUNCHER in original:
-        return True
+    if SHELL_LAUNCHER in original:
+        return rc
     if re.search(rb"(?m)^\s*(?:alias\s+claude=|(?:function\s+)?claude\s*\(|function\s+claude\s*\{)", original):
-        print("An existing Bash definition for claude takes precedence. Start the OpenAI session with claude-openai.")
-        return False
+        print(f"An existing {shell} definition for claude takes precedence. Start the OpenAI session with {LAUNCHER}.")
+        return None
 
     separator = b"\n" if original.endswith(b"\n") else b"\n\n"
-    with tempfile.NamedTemporaryFile(dir=bashrc.parent, prefix=".bashrc-claude-", delete=False) as file:
+    rc.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=rc.parent, prefix=f"{rc.name}-claude-", delete=False) as file:
         pending = Path(file.name)
         try:
-            file.write((original + separator if original else b"") + BASH_LAUNCHER)
+            file.write((original + separator if original else b"") + SHELL_LAUNCHER)
             file.flush()
-            current = bashrc.read_bytes() if bashrc.exists() else b""
+            current = rc.read_bytes() if rc.exists() else b""
             if current != original:
-                raise SystemExit(".bashrc changed during installation. Rerun the installer.")
+                raise SystemExit(f"{rc} changed during installation. Rerun the installer.")
             pending.chmod(mode)
-            pending.replace(bashrc)
+            pending.replace(rc)
         finally:
             pending.unlink(missing_ok=True)
-    return True
+    return rc
 
 
 def claude_config_dir():
@@ -194,16 +208,17 @@ def configure_recovery_hook():
 
 
 def deploy(args):
-    parser = argparse.ArgumentParser(description="Install Claude Code with a local OpenAI gateway on Linux.")
+    parser = argparse.ArgumentParser(description="Install Claude Code with a local OpenAI gateway on Linux or macOS.")
     parser.add_argument("--no-key", action="store_true", help="Skip interactive OpenAI key setup.")
     parser.add_argument("--litellm-bin", type=Path, help="Use an already installed LiteLLM Proxy executable.")
     parser.add_argument("--replace-launcher", action="store_true", help="Replace an older launcher installed separately.")
-    parser.add_argument("--default-claude", action="store_true", help="Make claude open this launcher in interactive Bash.")
+    parser.add_argument("--default-claude", action="store_true",
+                        help="Make claude open this launcher in Bash on Linux or Zsh/Bash on macOS.")
     parser.add_argument("--bypass-permissions", action=argparse.BooleanOptionalAction, default=None,
                         help="Set whether this launcher defaults to bypassPermissions.")
     options = parser.parse_args(args)
-    if sys.platform != "linux" or not (3, 10) <= sys.version_info[:2] < (3, 16):
-        raise SystemExit("This installer requires Linux and Python 3.10 through 3.15.")
+    if sys.platform not in ("linux", "darwin") or not (3, 10) <= sys.version_info[:2] < (3, 16):
+        raise SystemExit("This installer requires Linux or macOS and Python 3.10 through 3.15.")
     env = os.environ.copy()
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "LITELLM_MASTER_KEY"):
         env.pop(name, None)
@@ -223,7 +238,15 @@ def deploy(args):
         BIN_DIR.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=BIN_DIR) as staging:
             executable = Path(staging) / LAUNCHER.name
-            shutil.copyfile(__file__, executable)
+            if sys.platform == "darwin":
+                # Hooks may have a different PATH and macOS ships an older Python.
+                # This header is valid in both sh and Python, even if the path has spaces.
+                _, marker, source = Path(__file__).read_bytes().split(b"\n", 2)
+                command = f'exec {shlex.quote(sys.executable)} "$0" "$@"'
+                header = b"\n".join((b"#!/bin/sh", marker, b'""":"', os.fsencode(command), b'":"""', b""))
+                executable.write_bytes(header + source)
+            else:
+                shutil.copyfile(__file__, executable)
             executable.chmod(0o700)
             executable.replace(LAUNCHER)
         configure_recovery_hook()
@@ -231,7 +254,7 @@ def deploy(args):
             BYPASS_SETTING.touch(mode=0o600, exist_ok=True)
         elif options.bypass_permissions is False:
             BYPASS_SETTING.unlink(missing_ok=True)
-        bash_configured = options.default_claude and configure_bash_launcher()
+        shell_config = configure_shell_launcher() if options.default_claude else None
     print("Installed " + str(LAUNCHER), flush=True)
     has_key = bool(read_key())
     if not options.no_key and not has_key and sys.stdin.isatty():
@@ -241,8 +264,8 @@ def deploy(args):
     if not has_key:
         print(f"Set your OpenAI API key with {command} --set-key")
     print(f"Verify the connection with {command} --check")
-    if bash_configured:
-        print("Open a new Bash terminal or run source ~/.bashrc, then run claude.")
+    if shell_config:
+        print(f"Open a new terminal or run source {shlex.quote(str(shell_config))}, then run claude.")
 
 
 def read_key():
@@ -323,7 +346,7 @@ def background_gateways(claude, cwd=None):
             session_dir = session.get("cwd")
             if not isinstance(session_dir, str) or os.path.realpath(session_dir) != str(cwd):
                 continue
-        gateway = claude_process_gateway(Path("/proc") / str(pid))
+        gateway = claude_process_gateway(pid)
         if gateway:
             gateways.add(gateway)
     return gateways
@@ -371,17 +394,52 @@ def gateway_from_env(env):
     return None
 
 
-def claude_process_gateway(process):
+def macos_process_arguments(pid):
+    import ctypes
+
+    # See <sys/sysctl.h> for CTL_KERN and KERN_PROCARGS2. The kernel checks
+    # process ownership and can omit the environment of protected processes.
+    sysctl = ctypes.CDLL(None).sysctl
+    sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                       ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    size = ctypes.c_size_t(os.sysconf("SC_ARG_MAX") + struct.calcsize("i"))
+    buffer = ctypes.create_string_buffer(size.value)
+    query = (ctypes.c_int * 3)(1, 49, pid)
+    if sysctl(query, len(query), buffer, ctypes.byref(size), None, 0) != 0:
+        return [], []
+
+    # The buffer starts with argc, the executable path and NUL padding,
+    # followed by argc NUL-separated arguments and then the environment.
+    if size.value <= struct.calcsize("i"):
+        return [], []
+    count, = struct.unpack_from("i", buffer)
+    _, _, strings = buffer[struct.calcsize("i"):size.value].partition(b"\0")
+    if count <= 0:
+        return [], []
+    parts = strings.lstrip(b"\0").split(b"\0", count)
+    if len(parts) != count + 1:
+        return [], []
+    return parts[:-1], parts[-1].split(b"\0")
+
+
+def claude_process_gateway(pid):
     # Only reuse credentials from a running worker launched with our OpenAI picker.
+    macos = sys.platform == "darwin"
     try:
-        if process.stat().st_uid != os.getuid():
-            return None
-        entries = (process / "environ").read_bytes().split(b"\0")
+        if macos:
+            args, entries = macos_process_arguments(pid)
+        else:
+            process = PROC_ROOT / str(pid)
+            if process.stat().st_uid != os.getuid():
+                return None
+            entries = (process / "environ").read_bytes().split(b"\0")
         env = dict(item.split(b"=", 1) for item in entries if b"=" in item)
         gateway = gateway_from_env(env)
-        if gateway and (env.get(b"CLAUDE_OPENAI_GATEWAY") == b"1" or is_openai_picker(
-            launch_settings(os.fsdecode((process / "cmdline").read_bytes()).split("\0")), gateway.model
-        )):
+        if not gateway or env.get(b"CLAUDE_OPENAI_GATEWAY") == b"1":
+            return gateway
+        if not macos:
+            args = (process / "cmdline").read_bytes().split(b"\0")
+        if is_openai_picker(launch_settings([os.fsdecode(arg) for arg in args]), gateway.model):
             return gateway
     except OSError:
         pass
@@ -456,7 +514,7 @@ def gateway_has_background_session(gateway, claude, attached_id):
         if attached_id and attached_id == session_id:
             return True
         pid = session.get("pid")
-        if type(pid) is int and pid > 0 and claude_process_gateway(Path("/proc") / str(pid)) == gateway:
+        if type(pid) is int and pid > 0 and claude_process_gateway(pid) == gateway:
             return True
         settings = background_settings(session_id, session.get("id"))
         if isinstance(settings, dict) and isinstance(settings.get("env"), dict):

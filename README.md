@@ -1,6 +1,6 @@
 # OpenAI Claude Code and Codex Handoff
 
-在 Linux 上用 OpenAI API 驱动 Claude Code，让 Claude Code 和 Codex 在同一个工作目录自动配对，通过 `HANDOFF.md` 接续工作。项目包含安装器、自动配对、两边共用的交接技能，以及可选的 Codex 委派技能。
+在 Linux 和 macOS 上用 OpenAI API 驱动 Claude Code，让 Claude Code 和 Codex 在同一个工作目录自动配对，通过 `HANDOFF.md` 接续工作。项目包含安装器、自动配对、两边共用的交接技能，以及可选的 Codex 委派技能。
 
 ```text
 Claude Code ──本机 LiteLLM── OpenAI API
@@ -14,24 +14,33 @@ Claude Code ──本机 LiteLLM── OpenAI API
 
 ## 安装
 
-需要 Linux、Bash、Python 3.10–3.15（带 `venv`）和 OpenAI API Key。缺少 Claude Code 时，安装器会用 `curl` 获取官方安装器。LiteLLM 默认安装在用户目录里的独立 Python 环境。 [Claude Code 安装](https://code.claude.com/docs/en/setup) · [LiteLLM 接入 Claude Code](https://docs.litellm.ai/docs/proxy/client_setup/claude_code)
+需要 Linux 或 macOS、Bash、Python 3.10–3.15（带 `venv`）和 OpenAI API Key。macOS 自带的 `python3` 如果低于 3.10，请先安装受支持的 Python，并用该解释器运行安装器。缺少 Claude Code 时，安装器会用 `curl` 获取官方安装器。LiteLLM 默认安装在用户目录里的独立 Python 环境。 [Claude Code 安装](https://code.claude.com/docs/en/setup) · [LiteLLM 接入 Claude Code](https://docs.litellm.ai/docs/proxy/client_setup/claude_code)
+
+从 GitHub Releases 下载对应平台的 `.tar.gz` 和 `SHA256SUMS`。macOS 安装包适用于 Apple Silicon 和 Intel。在下载目录运行 `shasum -a 256 --ignore-missing -c SHA256SUMS` 校验，Linux 使用 `sha256sum --ignore-missing -c SHA256SUMS`。校验通过后解压并进入解压目录。 [GitHub Releases](https://github.com/superQCman/openai-claude-codex-handoff/releases)
+
+也可以克隆仓库后安装。
 
 ```bash
 git clone https://github.com/superQCman/openai-claude-codex-handoff.git
 cd openai-claude-codex-handoff
+```
+
+在解压目录或克隆目录中运行安装器。
+
+```bash
 python3 deploy_claude_openai.py
 ~/.local/bin/claude-openai --check
 ```
 
 交互式安装时在提示处录入密钥，输入会隐藏。也可以用 `--no-key` 跳过录入，再用 `~/.local/bin/claude-openai --set-key` 添加或轮换，或在运行时提供 `OPENAI_API_KEY`。运行时环境变量优先。安装器将录入的密钥保存在用户私有目录。
 
-默认入口是 `~/.local/bin/claude-openai`。加 `--default-claude` 可让新的交互式 Bash 把 `claude` 指向该入口。已有 LiteLLM 可通过 `--litellm-bin /path/to/litellm` 复用。在隔离环境中明确需要跳过工具审批时，可用 `--bypass-permissions` 将该启动器设为此模式，再用 `--no-bypass-permissions` 关闭。 [Claude Code 权限模式](https://code.claude.com/docs/en/permission-modes)
+默认入口是 `~/.local/bin/claude-openai`。加 `--default-claude` 可让新终端中的 `claude` 指向该入口，支持 Linux 的交互式 Bash，以及 macOS 的交互式 Zsh 和登录式 Bash。已有 LiteLLM 可通过 `--litellm-bin /path/to/litellm` 复用。在隔离环境中明确需要跳过工具审批时，可用 `--bypass-permissions` 将该启动器设为此模式，再用 `--no-bypass-permissions` 关闭。 [Claude Code 权限模式](https://code.claude.com/docs/en/permission-modes)
 
 OpenAI 会话默认使用 `acceptEdits`。启动器禁用了需要 Claude 服务端审查的 Auto mode，避免转接后的工具请求因缺少审查结果被拒绝。 [Claude Code 工具审查](https://code.claude.com/docs/en/permission-modes#server-side-classifier-review)
 
 ### 更新已安装的机器
 
-在原克隆目录拉取更新，再重新安装启动器。下面的命令复用已有 LiteLLM 和密钥，让 Bash 中的 `claude` 以 `bypassPermissions` 开启新会话。
+在原克隆目录拉取更新，或下载并解压新的安装包，再重新安装启动器。下面的命令复用已有 LiteLLM 和密钥，让 `claude` 以 `bypassPermissions` 开启新会话。
 
 ```bash
 git pull --ff-only
@@ -49,7 +58,7 @@ python3 deploy_claude_openai.py --no-key --default-claude --bypass-permissions \
 
 ## 自动握手与同步
 
-在同一台服务器的同一用户下安装一次。
+在同一台机器的同一用户下安装一次。
 
 ```bash
 python3 setup_handoff.py enable-auto
@@ -86,7 +95,7 @@ cd /path/to/project
 
 交接文件记录目标、决定、改动、已验证结果和下一步。它服务于同一工作目录里的任务接续。原生聊天记录可以继续在各自工具里使用。
 
-已经有交接文件和项目规则的用户，可以运行 `python3 setup_handoff.py install-skills`，让两边在该服务器的各个项目中都能手动调用技能。
+已经有交接文件和项目规则的用户，可以运行 `python3 setup_handoff.py install-skills`，让两边在该机器的各个项目中都能手动调用技能。
 
 ## 让 Codex 委派给 Claude Code
 
