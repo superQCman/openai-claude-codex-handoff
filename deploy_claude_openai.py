@@ -311,6 +311,7 @@ def launch(args, check=False):
         config_path = Path(temp) / "config.yaml"
         config_path.write_text(json.dumps(config))
         settings = {
+            "permissions": {"defaultMode": "acceptEdits", "disableAutoMode": "disable"},
             "modelPicker": {
                 "replaceBuiltInOptions": True,
                 "options": [
@@ -320,7 +321,7 @@ def launch(args, check=False):
             },
         }
         if BYPASS_SETTING.is_file():
-            settings["permissions"] = {"defaultMode": "bypassPermissions"}
+            settings["permissions"]["defaultMode"] = "bypassPermissions"
             settings["skipDangerousModePermissionPrompt"] = True
         command = [claude_path, "--settings", json.dumps(settings)]
         if check:

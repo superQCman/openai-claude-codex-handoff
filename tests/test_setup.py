@@ -58,6 +58,32 @@ class HandoffTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_openai_sessions_disable_auto_in_both_permission_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder) / "litellm"
+            runtime.touch(mode=0o700)
+            bypass = Path(folder) / "bypass-permissions"
+            with (
+                patch.multiple(launcher, RUNTIME_LINK=runtime, BYPASS_SETTING=bypass),
+                patch.object(launcher, "find_claude", return_value="/fixture/claude"),
+                patch.object(launcher, "read_key", return_value="sk-fixture-only"),
+                patch.object(launcher, "wait_for_proxy"),
+                patch.object(launcher.socket, "socket") as socket,
+                patch.object(launcher.subprocess, "Popen") as popen,
+            ):
+                socket.return_value.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 12345)
+                popen.return_value.poll.return_value = 0
+                popen.return_value.wait.return_value = 0
+                for mode in ("acceptEdits", "bypassPermissions"):
+                    with self.subTest(mode=mode):
+                        if mode == "bypassPermissions":
+                            bypass.touch()
+                        launcher.launch([])
+                        settings = json.loads(popen.call_args.args[0][2])
+                        self.assertEqual(settings["permissions"], {
+                            "defaultMode": mode, "disableAutoMode": "disable",
+                        })
+
     def test_shell_alias_and_bypass_are_opt_in(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

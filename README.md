@@ -27,6 +27,20 @@ python3 deploy_claude_openai.py
 
 默认入口是 `~/.local/bin/claude-openai`。加 `--default-claude` 可让新的交互式 Bash 把 `claude` 指向该入口。已有 LiteLLM 可通过 `--litellm-bin /path/to/litellm` 复用。在隔离环境中明确需要跳过工具审批时，可用 `--bypass-permissions` 将该启动器设为此模式，再用 `--no-bypass-permissions` 关闭。 [Claude Code 权限模式](https://code.claude.com/docs/en/permission-modes)
 
+OpenAI 会话默认使用 `acceptEdits`。启动器禁用了需要 Claude 服务端审查的 Auto mode，避免转接后的工具请求因缺少审查结果被拒绝。 [Claude Code 工具审查](https://code.claude.com/docs/en/permission-modes#server-side-classifier-review)
+
+### 更新已安装的机器
+
+在原克隆目录拉取更新，再重新安装启动器。下面的命令复用已有 LiteLLM 和密钥，让 Bash 中的 `claude` 以 `bypassPermissions` 开启新会话。
+
+```bash
+git pull --ff-only
+python3 deploy_claude_openai.py --no-key --default-claude --bypass-permissions \
+  --litellm-bin "$HOME/.local/share/claude-openai/litellm"
+```
+
+退出旧会话后重新运行 `claude`。如果调用脚本显式传了 `--permission-mode auto`，删除该参数。
+
 ## 自动握手与同步
 
 在同一台服务器的同一用户下安装一次。
@@ -44,6 +58,8 @@ python3 setup_handoff.py status /path/to/project
 ```
 
 配对以实际工作目录为准，适用于同机本地会话。项目的目标、决定、改动、验证结论和下一步都记录在共享文件里。
+
+[自动协同案例与验收](examples/automatic-collaboration/README.md)演示 Codex 定位一个失败测试、Claude Code 接手修复，再由 Codex 独立验收。案例自带脚本，可检查配对、双方更新和最终测试是否通过。
 
 ## 为项目安装规则和技能
 
