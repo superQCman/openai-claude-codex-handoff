@@ -79,9 +79,25 @@ python3 setup_handoff.py init /path/to/project
 
 如果 `--check` 失败，先检查网络、密钥、API 额度和模型权限。安装 Claude Code 失败时，可按官方说明先安装 Claude Code，再重跑本项目的安装器。 [Claude Code 安装说明](https://code.claude.com/docs/en/setup)
 
-### 权限和委派
+### 开启或撤销跳过工具审批
 
-默认的 `acceptEdits` 会自动放行常规文件编辑。OpenAI 转接会话停用了依赖 Claude 服务端审查的 Auto mode。如果原启动命令传了 `--permission-mode auto`，请去掉它。在可信的隔离环境中，可给安装器加 `--bypass-permissions`，用 `--no-bypass-permissions` 撤销。 [Claude Code 权限模式](https://code.claude.com/docs/en/permission-modes)
+在包含 `deploy_claude_openai.py` 的安装包解压目录或仓库目录运行下面的命令。`--no-key` 会跳过密钥录入。此前用了 `--litellm-bin` 时，继续传入原路径。
+
+**开启**。在可信的隔离环境中，将新会话的默认模式设为 `bypassPermissions`，跳过常规工具审批。
+
+```bash
+python3 deploy_claude_openai.py --no-key --bypass-permissions
+```
+
+**撤销**。将启动器的默认模式恢复为 `acceptEdits`，自动放行常规文件编辑。
+
+```bash
+python3 deploy_claude_openai.py --no-key --no-bypass-permissions
+```
+
+执行对应命令后，退出当前 Claude Code 会话，再从项目目录运行 `~/.local/bin/claude-openai`。已配置 `--default-claude` 时，也可以直接运行 `claude`。如果启动命令里还带着 `--permission-mode auto`，请去掉它。OpenAI 转接会话已停用依赖 Claude 服务端审查的 Auto mode。 [Claude Code 权限模式](https://code.claude.com/docs/en/permission-modes)
+
+### 委派给 Claude Code
 
 需要手动交接技能在各项目中都能用时，运行 `python3 setup_handoff.py install-skills`。想让 Codex 把实现交给 Claude Code，可给 `init` 或 `install-skills` 加 `--with-delegate`，再对 Codex 说「用 `$delegate-to-claude-code` 修复失败的测试，完成后由你运行测试并更新 `HANDOFF.md`」。
 
