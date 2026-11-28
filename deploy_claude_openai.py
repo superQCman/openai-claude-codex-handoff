@@ -32,12 +32,20 @@ HOME = Path.home()
 BIN_DIR = HOME / ".local/bin"
 LAUNCHER = BIN_DIR / "claude-openai"
 DATA_DIR = HOME / ".local/share/claude-openai"
+APP_RESOURCES = Path(__file__).resolve().parent
+BUNDLED = (
+    sys.platform == "darwin"
+    and APP_RESOURCES.name == "Resources"
+    and APP_RESOURCES.parent.name == "Contents"
+    and APP_RESOURCES.parent.parent.suffix == ".app"
+)
+APP_CLAUDE = DATA_DIR / "macos-app/claude"
 KEY_FILE = HOME / ".config/claude-openai/api-key"
 OPENAI_BASE = "https://api.openai.com/v1"
 LITELLM_VERSION = "1.110.3"
 VENV_DIR = DATA_DIR / ("venv-" + LITELLM_VERSION)
 VENV_LITELLM = VENV_DIR / "bin/litellm"
-RUNTIME_LINK = DATA_DIR / "litellm"
+RUNTIME_LINK = APP_RESOURCES / "litellm" if BUNDLED else DATA_DIR / "litellm"
 BYPASS_SETTING = DATA_DIR / "bypass-permissions"
 PROC_ROOT = Path("/proc")
 DEFAULT_MODEL = "gpt-6.2-sol"
@@ -77,6 +85,8 @@ class Gateway(NamedTuple):
 
 
 def find_claude():
+    if BUNDLED and os.access(APP_CLAUDE, os.X_OK):
+        return str(APP_CLAUDE)
     path = BIN_DIR / "claude"
     return str(path) if os.access(path, os.X_OK) else shutil.which("claude")
 
@@ -457,8 +467,9 @@ def start_gateway(gateway, key, claude, session_id=""):
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL", "OPENAI_API_BASE", "DATABASE_URL"):
         env.pop(name, None)
     env.update(OPENAI_API_KEY=key, LITELLM_MASTER_KEY=gateway.token, LITELLM_LOCAL_MODEL_COST_MAP="True")
+    python_flags = ["-I", "-B"] if BUNDLED else []
     return subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--gateway-worker", str(gateway.port), gateway.model,
+        [sys.executable, *python_flags, str(Path(__file__).resolve()), "--gateway-worker", str(gateway.port), gateway.model,
          claude, session_id],
         env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,

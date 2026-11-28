@@ -37,6 +37,24 @@ python3 deploy_claude_openai.py
 
 若使用 ChatGPT Pro 附带的 API 额度，请先激活权益，再使用关联 API 组织下的项目密钥。Claude Code 的 API 用量与登录 Codex 的用量分别计算。 [OpenAI API 额度权益](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
 
+## macOS 便携应用
+
+本机样包 `Claude OpenAI.app` 内含 Python 和 LiteLLM。解压后打开应用，在终端里输入项目目录和 OpenAI API 密钥。已有密钥时会复用。应用也会复用兼容的 Claude Code，缺少时会按当前架构从 Anthropic 官方包获取。首次下载和发送模型请求需要联网。
+
+要从源码构建便携应用，需要 macOS 命令行工具、可移植的 Python 3.12 和同架构的 LiteLLM 环境。当前样包以 macOS 15 为最低目标。 [Python Build Standalone](https://gregoryszorc.com/docs/python-build-standalone/main/distributions.html)
+
+```zsh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install 'litellm[proxy]==1.110.3'
+python3.12 packaging/macos/build.py \
+  --runtime-python /path/to/portable-python/bin/python3 \
+  --python-license /path/to/portable-python/LICENSE.txt \
+  --proxy-python .venv/bin/python \
+  --version 0.3.0 --output dist
+```
+
+构建产物位于 `dist`，包括 `.app` 和同架构的 ZIP。样包使用本地签名。面向其他用户分发时，应使用 Developer ID 签名并提交 Apple 公证。 [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
 ## 项目交接
 
 ### 自动交接

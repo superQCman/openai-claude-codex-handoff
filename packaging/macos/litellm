@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+resources=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+exec "$resources/python/bin/python3" -I -B -c 'from litellm_cli.main import proxy_server; proxy_server()' "$@"
