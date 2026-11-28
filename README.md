@@ -39,7 +39,7 @@ python3 deploy_claude_openai.py
 
 ## 项目交接
 
-### 自动交接（Codex CLI）
+### 自动交接
 
 安装并登录 Codex CLI，确保两个工具使用**同一台机器、同一用户、同一项目目录**。在安装文件所在目录运行一次，再重开两个工具。 [Codex CLI 安装](https://learn.chatgpt.com/docs/cli)
 
@@ -55,7 +55,7 @@ python3 setup_handoff.py enable-auto
 python3 setup_handoff.py status /path/to/project
 ```
 
-### 手动交接（也适用于 Codex 桌面应用）
+### 手动交接
 
 在安装文件所在目录运行，把 `/path/to/project` 换成实际项目路径。这个命令会安装交接规则和技能，并创建或保留 `HANDOFF.md`。
 
